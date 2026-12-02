@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+### Added
+
+- Register payments (terminal payments): `createTerminalPayment(TerminalPaymentRequest)`,
+  `getTerminalPayment(id)`, `getTerminalPayment(id, waitSeconds)` and
+  `waitForTerminalPayment(id)` / `waitForTerminalPayment(id, giveUpAfter)`. They need a register
+  key with the `terminal-payments` scope. `waitForTerminalPayment` reads with the 25 second long
+  poll until the status is final, and returns on every final status, `unknown` included. It
+  checks its limit between reads, so one read can run past it. `unknown` means the card may be
+  charged: do not charge again, read the payment again later. An answer with no `id` or no
+  `status` throws `ApiException`.
+- `TerminalPayment`, `TerminalPaymentResult`, `TerminalPaymentTransaction`,
+  `TerminalPaymentStatuses` (`ALL` and `FINAL`), `TerminalPaymentException` and
+  `ErrorCodes.TERMINAL_PAYMENT` with its constants. The statuses are separate from the checkout
+  statuses. Do not use `isPaid()` or `isTerminal()` for a terminal payment (`cancelled` is in
+  both lists): use `TerminalPayment.isFinal()`.
+- `PaymentEventData.getTerminalPayment()` on the `payment.succeeded` and `payment.failed`
+  webhook data, with `PaymentEventTerminalPayment`.
+- A 403 `TERMINAL_PAYMENTS_NOT_ENABLED` is a `PermissionException` with a message that says where
+  to switch terminal payments on.
+
+### Changed
+
+- A terminal key refunds the sales its own terminal payments started, through
+  `TerminalPaymentTransaction.getId()`. A payments key still refunds online payments only. Each
+  key gets 404 `PAYMENT_NOT_FOUND` for a payment of the other kind.
+
 ## 0.7.0
 
 ### Breaking

@@ -66,7 +66,11 @@ public final class PaymentMethodCharge extends ApiResult {
         return ChargeStatuses.SUCCEEDED.equals(status);
     }
 
-    /** True when the status does not change any more by itself. */
+    /**
+     * True when the status does not change any more by itself. For a terminal payment (register
+     * payment) use {@link TerminalPayment#isFinal()} or {@link TerminalPaymentStatuses#FINAL}
+     * instead.
+     */
     public boolean isTerminal() {
         return ChargeStatuses.SUCCEEDED.equals(status)
             || ChargeStatuses.FAILED.equals(status)

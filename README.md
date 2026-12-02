@@ -55,7 +55,10 @@ A key has scopes. They are fixed when the key is issued. A payments key (`paymen
 payment, refund and subscription calls. A reporting key holds `transactions:read`,
 `webhooks:manage` or both, and never `payments`. It is a second key next to the payments key. It is
 for the whole account, and you cannot bind it to a storefront. If your dashboard has no reporting
-key section, ask Dominaite support for the key. Every key can call `ping()` and
+key section, ask Dominaite support for the key. A register key (a terminal key) holds
+`terminal-payments` alone. It can call only the three terminal payment methods, plus `ping()`,
+`getIntegrationContract()` and the three refund methods (see [Refunds](#refunds) and
+[Register payments](#register-payments-terminal-payments)). Every key can call `ping()` and
 `getIntegrationContract()`. A call without the scope it needs throws
 `InsufficientScopeException` with code `INSUFFICIENT_SCOPE`. A payments key always gets HTTP 403
 `INSUFFICIENT_SCOPE` on the webhook endpoint methods and on `listTransactions`.
@@ -72,6 +75,7 @@ key section, ask Dominaite support for the key. Every key can call `ping()` and
 | Scheduled charges | The platform runs no scheduled charge and no retry, even when the subscription session works. | Ask Dominaite support. The dashboard has no switch. |
 | Verify-only sessions | `createCheckoutSession` with `verifyOnly` throws `PermissionException` with HTTP 403 `VERIFY_ONLY_NOT_ENABLED`. | Ask Dominaite support. The dashboard has no switch. |
 | Card fields | See [Card fields](#card-fields). | Ask Dominaite support. |
+| Terminal payments | `createTerminalPayment` throws `PermissionException` with HTTP 403 `TERMINAL_PAYMENTS_NOT_ENABLED`. | An Owner or Admin of your account switches them on per location, in the location's settings. See [Register payments](#register-payments-terminal-payments). |
 | Reporting key | A payments key always gets HTTP 403 `INSUFFICIENT_SCOPE` on the webhook endpoint methods and on `listTransactions`. | See [Credentials](#credentials). |
 
 ## Environments
@@ -563,6 +567,129 @@ continue. `getAgreement` reads an agreement, and `cancelAgreement` cancels it. T
 cancels an agreement on its own. A refused call throws `ApiException` with a code, for example
 `PLAN_NOT_FOUND`, `PLAN_NOT_ACTIVE` or `AGREEMENT_ENDED`.
 
+## Register payments (terminal payments)
+
+Your register can ask one of your card terminals to take a card payment. The register creates the
+request, the Dominaite POS app on the terminal takes it, and the customer pays on the terminal.
+These calls need a register key (a terminal key) with the `terminal-payments` scope. That key can
+call only the terminal payment calls, plus `ping()`, `getIntegrationContract()` and the three
+refund methods (see [Refunds](#refunds)). A payments key gets 403 `INSUFFICIENT_SCOPE` here.
+
+```sh
+export DOMINAITE_TERMINAL_KEY_ID=dmk_...
+export DOMINAITE_TERMINAL_SECRET=dms_...
+export DOMINAITE_BASE_URL=https://api.staging.dominaite.com/payments
+```
+
+```java
+DominaiteClient client = DominaiteClient.builder()
+    .keyId(System.getenv("DOMINAITE_TERMINAL_KEY_ID"))
+    .secret(System.getenv("DOMINAITE_TERMINAL_SECRET"))
+    .baseUrl(System.getenv("DOMINAITE_BASE_URL"))
+    .build();
+
+try {
+    TerminalPayment payment = client.createTerminalPayment(TerminalPaymentRequest.builder()
+        .tid("T0001234")        // the TID you see on the terminal
+        .amount(10100)          // minor units: 101.00 EUR
+        .currency("EUR")
+        .reference("receipt-1042") // optional, your own reference
+        .idempotencyKey(IdempotencyKeys.forOrder("terminal", "receipt-1042", 10100, "EUR"))
+        .build());
+
+    // Reads again and again (25 second long polls) until the status is final.
+    TerminalPayment result = client.waitForTerminalPayment(payment.getId());
+
+    switch (result.getStatus()) {
+        case TerminalPaymentStatuses.APPROVED:
+            // Paid. result.getResult() can have the card scheme and the masked card number.
+            // getTransaction() is the payment record. It can arrive later than the status:
+            // read the payment again with getTerminalPayment(payment.getId()).
+            break;
+        case TerminalPaymentStatuses.DECLINED:  // the terminal reported no charge
+        case TerminalPaymentStatuses.EXPIRED:   // no app took the request within 90 seconds
+        case TerminalPaymentStatuses.CANCELLED: // no app took the request, and none can take it now
+            // Read getTransaction() before you take another payment: a payment record
+            // that shows a charge wins. A new attempt needs a NEW idempotency key.
+            break;
+        case TerminalPaymentStatuses.UNKNOWN:
+            // The terminal may have charged the card. Do NOT charge again by any other way.
+            // Read the payment again later with getTerminalPayment(payment.getId()).
+            break;
+        default:
+            // The time limit passed first, or a status this SDK does not know: not final.
+    }
+} catch (TerminalPaymentException error) {
+    if (ErrorCodes.TERMINAL_BUSY.equals(error.getCode())) {
+        // Another request is on this terminal. Retry with the SAME key once it ended.
+    }
+}
+```
+
+The calls:
+
+- `createTerminalPayment(TerminalPaymentRequest)` answers the new payment in status `pending`
+  (HTTP 201). The idempotency key is required and signed. Derive it from your sale, never per
+  attempt. The same key with the same body answers the same payment (HTTP 200) and never starts a
+  second one, so the client retries this call after a network failure or a 5xx, safely. The one
+  exception is `IDENTITY_UNAVAILABLE` (503): it is the route's own answer and is never sent
+  again. A new attempt needs a new key. A new key always starts a new payment.
+  `amount` is minor units, like a checkout session.
+- `getTerminalPayment(id)` reads one payment at once. `getTerminalPayment(id, waitSeconds)` holds
+  the answer until the status is final, or until the wait ends. `waitSeconds` is a whole number
+  from 0 to 25 (`ValidationException` otherwise). A call with `waitSeconds` is not cut by the
+  client `timeout`: it waits at least `waitSeconds` plus 10 seconds. Only a read carries
+  `getTransaction()`, the linked payment record (its id is the `transactionId` of the `payment.*`
+  webhooks).
+- `waitForTerminalPayment(id)` and `waitForTerminalPayment(id, giveUpAfter)` read with the 25
+  second long poll until the status is final. The default limit is
+  `DominaiteClient.DEFAULT_TERMINAL_PAYMENT_WAIT`, 400000 ms: the terminal app has 90 seconds to
+  take the request and 300 seconds for the result. The limit is checked between reads, so one
+  read can run past it: a long poll holds up to 25 seconds, and the client's retries on a network
+  error or a 5xx add more. If the limit passes first, it returns the last payment it read, and
+  that status is not final. An error thrown here does not mean the payment failed: read the
+  payment again, and never start a second one for the sale. An interrupt of the calling thread
+  restores the interrupt flag and throws a `TransportException`.
+
+The status is one of `TerminalPaymentStatuses.ALL`: `pending`, `claimed`, or one of
+`TerminalPaymentStatuses.FINAL`: `approved`, `declined`, `unknown`, `cancelled`, `expired`. A final
+status is a result, not an exception, and the wait helper never throws for one. The status is
+open: a value this SDK does not know comes back as sent, and counts as not final. These statuses
+are separate from the checkout statuses. Do not use `isPaid()` or `isTerminal()` of a checkout
+status or a charge for a terminal payment (`cancelled` is a status in both lists, with another
+meaning). Use `TerminalPayment.isFinal()` or `TerminalPaymentStatuses.FINAL`. Fields that the API
+leaves out are `null` (`getClaimedAt()`, `getCompletedAt()`, `getResult()`, `getTransaction()`).
+`getResult()` can be an empty object.
+
+**`unknown` ends the wait, not the question about the money.** The terminal may have charged the
+card and we do not know yet. Do not charge the customer again by any other way (another request,
+another terminal, cash) until you know. Read the payment again later: it can still move to
+`approved` or `declined`. `declined`, `expired` and `cancelled` say the terminal reported no
+charge or no app took the request. They do not prove the card was not charged: if
+`getTransaction()` shows a charge, the payment record wins.
+
+When a route refuses the request with a code, the SDK throws `TerminalPaymentException` (an
+`ApiException`) with `getCode()`, `getHttpStatus()` and `isRetryable()`:
+
+| Code | HTTP | What to do |
+|---|---|---|
+| `TERMINAL_BUSY` | 409 | Another request on this terminal is pending or claimed. Read your own earlier attempt, or retry with the **same** key once it ended, for at most 390 seconds. `isRetryable()` is true, and the client never retries it. |
+| `TERMINAL_NOT_FOUND` | 404 | No terminal of yours with this TID, or at another location than your key. |
+| `TERMINAL_NOT_IN_POS_MODE` | 409 | The terminal does not take payments from the Dominaite POS app. |
+| `TERMINAL_PAYMENT_CURRENCY_MISMATCH` | 422 | The currency is not the one the terminal takes. |
+| `TERMINAL_PAYMENT_NO_DEVICE`, `TERMINAL_PAYMENT_MULTIPLE_DEVICES`, `TERMINAL_PAYMENT_DEVICE_OFFLINE` | 409 | The app cannot take the request. It was created and cancelled. Fix the cause, then use a **new** key. |
+| `IDENTITY_UNAVAILABLE` | 503 | The terminal could not be reached. The request was cancelled. Use a **new** key. The client does not retry it. |
+| `TERMINAL_PAYMENT_NOT_FOUND` | 404 | Read only: no payment with this id under your account. |
+| `INVALID_CURRENCY` | 400 | The currency is not an ISO 4217 code we know. |
+| `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_REUSED` | 400, 422 | The key was missing or too long, or it was first used for another tid, amount, currency or reference. |
+
+These codes arrive as other exceptions. `PermissionException` carries the 403 code
+`TERMINAL_PAYMENTS_NOT_ENABLED` (an Owner or Admin switches terminal payments on in the location's
+settings), and `InsufficientScopeException` carries `INSUFFICIENT_SCOPE`. A 503
+`SERVICE_UNAVAILABLE` is a `TransportException` that the client retries with the same key. While
+terminal payments are off for the platform, the create answers a plain `ApiException` 404 with no
+code. `ErrorCodes.TERMINAL_PAYMENT` lists every code of these routes.
+
 ## Webhooks
 
 Webhooks tell you that a payment succeeded without a poll. Add an endpoint for your server on the
@@ -658,6 +785,11 @@ subscriptions: `charge.succeeded`, `charge.retrying`, `charge.failed`, `agreemen
 `payment.succeeded` is the only signal that means the money is in hand. On `payment.failed` and
 `verification.failed`, `getDeclineClass()` says why the payment failed. It can be null.
 
+On a payment taken on a terminal that you started with `createTerminalPayment`, `payment.succeeded`
+and `payment.failed` carry `getTerminalPayment()` on the payment data (`getId()`,
+`getTerminalReference()` and `getReference()`, null when you sent none). It is null on every other
+event, so check it before you read it.
+
 `payment.*` data carries `getStoredPaymentMethod()`, the same object as on the status read. It is
 set when the card was stored together with the approval. It can be null when a card WAS saved, so on
 a `saveCard` session whose webhook has none, read it with `getStatus`.
@@ -742,7 +874,8 @@ Every exception is unchecked and extends `DominaiteException`. Catch the subclas
 `getCode()` for the machine-readable code when there is one. `getHttpStatus()` has the HTTP status,
 `getRequestId()` has the request id for support, and `getIdempotencyKey()` has the key to reuse.
 The constants of every code are on `ErrorCodes`, with one list per route: `CHARGE`, `REFUND`,
-`REVOKE`, `RECURRING` (plans and agreements), `WEBHOOK` and `SESSION_REFUSALS`.
+`REVOKE`, `TERMINAL_PAYMENT`, `RECURRING` (plans and agreements), `WEBHOOK` and
+`SESSION_REFUSALS`.
 
 The request id is the `Dominaite-Request-Id` response header when the response has one, else
 `metadata.requestId` in the body. Every result type has `getRequestId()` too. It is null when no
@@ -753,19 +886,20 @@ response arrived.
 | `RefusalException` | HTTP 200 with `success: false` on a session create. Has `getTransactionId()` and `getRawResult()`. | Branch on the code. Do not blind-retry. |
 | `StorefrontException` | The session create was refused because of the storefront: `STOREFRONT_NOT_WHITELISTED` or `STOREFRONT_INACTIVE` (409), `STOREFRONT_MISMATCH` (400, or 200 on a replay). | Fix the configuration. A retry does not help. |
 | `AuthenticationException` | 401. The code is `INVALID_API_KEY`, `INVALID_SIGNATURE`, `TIMESTAMP_OUT_OF_RANGE` or `IP_NOT_ALLOWED`. | Fix the key id, the secret, the server clock or the allowlist. Never retry in a loop. |
-| `PermissionException` | 403. The key and the signature were good, but the call is not allowed. `VERIFY_ONLY_NOT_ENABLED` arrives as this type. | For verify-only, contact Dominaite support. Never retry in a loop. |
+| `PermissionException` | 403. The key and the signature were good, but the call is not allowed. `VERIFY_ONLY_NOT_ENABLED` and `TERMINAL_PAYMENTS_NOT_ENABLED` arrive as this type. | For verify-only, contact Dominaite support. For terminal payments, ask an Owner or Admin of your account to switch them on for the location. Never retry in a loop. |
 | `InsufficientScopeException` | 403 `INSUFFICIENT_SCOPE`. A subclass of `PermissionException`. The message names the scope. | Use a key that has the scope. |
 | `RateLimitedException` | 429. A limit refused the call and nothing was done. The code is `RATE_LIMIT_EXCEEDED`, `CHARGE_VELOCITY_EXCEEDED` or `CHARGE_DECLINE_RATE_EXCEEDED`. `getRetryAfter()` is the `Retry-After` wait as a `Duration`, or null. | Wait `getRetryAfter()` (a few seconds when null), then retry with the **same** idempotency key. `isRetryable()` is false, and the client never retries it. |
 | `TransportException` | A network failure, a timeout or a 5xx without a code of the route, also one whose body is an HTML page from a proxy. A coded 5xx keeps its code, such as `INTERNAL_ERROR`. On a call the client retries, it already did. | Retry later with the **same** idempotency key. `isRetryable()` is always true. |
 | `ChargeException` | `chargePaymentMethod` got an error code instead of a charge, also a 404 `PAYMENT_METHOD_NOT_FOUND` or `AGREEMENT_NOT_FOUND`. | See [Stored payment methods](#stored-payment-methods-recurring). |
 | `RefundException` | A refund call got an error code instead of a refund. | See [Refunds](#refunds). |
+| `TerminalPaymentException` | A terminal payment route got one of the terminal payment codes (`ErrorCodes.TERMINAL_PAYMENT`) instead of a payment. `isRetryable()` is true for `TERMINAL_BUSY`. | See [Register payments](#register-payments-terminal-payments). |
 | `RevokeException` | `revokePaymentMethod` was refused: 502 or 503. Nothing changed. | Retry later on 503. Contact support on 502. |
 | `ApiException` | Any other refusal or unexpected answer, also a 3xx. `getRawResult()` has the whole envelope: the field errors of a 400 are in `error.validationErrors`. | Read the status and the code. A 404 from `getStatus` is an unknown transaction id. |
 | `ValidationException` | A bad argument: an amount that is not positive, a missing field, a missing idempotency key, a malformed key id. | Fix the call. Nothing was sent. |
 | `WebhookVerificationException` | A webhook delivery failed verification. `getReason()` says why. | Answer 400. Do not process the body. |
 
-`RefusalException`, `StorefrontException`, `ChargeException`, `RefundException` and
-`RevokeException` extend `ApiException`.
+`RefusalException`, `StorefrontException`, `ChargeException`, `RefundException`,
+`TerminalPaymentException` and `RevokeException` extend `ApiException`.
 
 Refusal codes on `RefusalException`, with constants on `ErrorCodes`:
 
@@ -779,8 +913,13 @@ Refusal codes on `RefusalException`, with constants on `ErrorCodes`:
 
 ## Refunds
 
-`createRefund` refunds a payment that you took through a checkout session or a charge, in full or
-in part. The amount is in minor units of the currency of the payment. The idempotency key is
+`createRefund` refunds a payment, in full or in part. A payments key refunds the payments you took
+through a checkout session or a charge (online, card-not-present payments). A terminal key refunds
+only the sales that its own terminal payments started: pass `getTransaction().getId()` of the
+terminal payment as the transaction id. Each key gets 404 `PAYMENT_NOT_FOUND` for a payment of the
+other kind. Until `getTerminalPayment` shows the transaction, the refund of a terminal sale
+answers the same 404. A key bound to one location refunds only the sales of its location. A key
+that can call no refund route, such as a reporting key, gets 403 `INSUFFICIENT_SCOPE`. The amount is in minor units of the currency of the payment. The idempotency key is
 required. Derive it from YOUR refund (the return or credit-note id), and send the same key when you
 retry. The same key names the same refund and never refunds twice.
 
@@ -816,7 +955,8 @@ and `failed` are final. A failed refund is a result, not an exception: `getFailu
 
 A refused refund call throws `RefundException`. `isRetryable()` is true for `DUPLICATE_REQUEST`
 (send the SAME key again after a second) and `REFUND_NOT_FOUND` (right after the create call, poll
-again for up to 60 seconds). The other codes are `PAYMENT_NOT_FOUND`, `PAYMENT_NOT_REFUNDABLE`,
+again for up to 60 seconds). The other codes are `PAYMENT_NOT_FOUND` (no payment of the kind your
+key refunds with this id under your account), `PAYMENT_NOT_REFUNDABLE`,
 `REFUND_AMOUNT_EXCEEDED`, `IDEMPOTENCY_KEY_REUSED` and `IDEMPOTENCY_KEY_REQUIRED`. A 5xx means that
 nothing was queued: it is a `TransportException`, so retry with the same key.
 

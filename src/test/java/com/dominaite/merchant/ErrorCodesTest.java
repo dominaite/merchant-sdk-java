@@ -57,7 +57,7 @@ class ErrorCodesTest {
     void everyListedCodeIsAConstant() throws Exception {
         List<List<String>> lists = List.of(ErrorCodes.SESSION_REFUSALS, ErrorCodes.CHARGE, ErrorCodes.REFUND,
             ErrorCodes.REVOKE, ErrorCodes.RECURRING, ErrorCodes.WEBHOOK, ErrorCodes.RATE_LIMIT,
-            ErrorCodes.REFUND_FAILURE, ErrorCodes.PERMISSION);
+            ErrorCodes.REFUND_FAILURE, ErrorCodes.PERMISSION, ErrorCodes.TERMINAL_PAYMENT);
         for (List<String> list : lists) {
             assertEquals(list.size(), list.stream().distinct().count(), list.toString());
             for (String code : list) {
