@@ -108,6 +108,15 @@ final class MockServer implements AutoCloseable {
         return this;
     }
 
+    /** Answers a data envelope only after {@code delayMillis}. */
+    MockServer respondDataLate(long delayMillis, int status, String dataJson) {
+        synchronized (responses) {
+            responses.add(new Response(status, "{\"success\":true,\"data\":" + dataJson
+                + ",\"metadata\":{\"requestId\":\"req-ok\"}}", Map.of(), delayMillis));
+        }
+        return this;
+    }
+
     /** The envelope the gateway wraps successful answers in. */
     MockServer respondData(int status, String dataJson) {
         return respond(status, "{\"success\":true,\"data\":" + dataJson

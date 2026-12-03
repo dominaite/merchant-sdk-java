@@ -90,6 +90,20 @@ public final class ErrorCodes {
     public static final String REFUND_AMOUNT_EXCEEDED = "REFUND_AMOUNT_EXCEEDED";
     public static final String REFUND_FAILED = "REFUND_FAILED";
 
+    // Terminal payments (register payments). See TERMINAL_PAYMENT.
+    public static final String TERMINAL_NOT_FOUND = "TERMINAL_NOT_FOUND";
+    public static final String TERMINAL_NOT_IN_POS_MODE = "TERMINAL_NOT_IN_POS_MODE";
+    public static final String TERMINAL_BUSY = "TERMINAL_BUSY";
+    public static final String TERMINAL_PAYMENT_CURRENCY_MISMATCH = "TERMINAL_PAYMENT_CURRENCY_MISMATCH";
+    /** HTTP 403 on the create: not switched on for the terminal's location. A {@link PermissionException}. */
+    public static final String TERMINAL_PAYMENTS_NOT_ENABLED = "TERMINAL_PAYMENTS_NOT_ENABLED";
+    public static final String TERMINAL_PAYMENT_NO_DEVICE = "TERMINAL_PAYMENT_NO_DEVICE";
+    public static final String TERMINAL_PAYMENT_MULTIPLE_DEVICES = "TERMINAL_PAYMENT_MULTIPLE_DEVICES";
+    public static final String TERMINAL_PAYMENT_DEVICE_OFFLINE = "TERMINAL_PAYMENT_DEVICE_OFFLINE";
+    /** HTTP 503 on the create: the request was cancelled. A {@link TerminalPaymentException}, never retried. */
+    public static final String IDENTITY_UNAVAILABLE = "IDENTITY_UNAVAILABLE";
+    public static final String TERMINAL_PAYMENT_NOT_FOUND = "TERMINAL_PAYMENT_NOT_FOUND";
+
     // Field codes in error.validationErrors[].code of a 400.
     public static final String REQUIRED = "REQUIRED";
     public static final String MIN_VALUE = "MIN_VALUE";
@@ -118,7 +132,8 @@ public final class ErrorCodes {
     public static final List<String> AUTHORIZATION = list(INSUFFICIENT_SCOPE);
 
     /** Every 403 code the SDK gives its own message. */
-    public static final List<String> PERMISSION = list(INSUFFICIENT_SCOPE, VERIFY_ONLY_NOT_ENABLED);
+    public static final List<String> PERMISSION = list(
+        INSUFFICIENT_SCOPE, VERIFY_ONLY_NOT_ENABLED, TERMINAL_PAYMENTS_NOT_ENABLED);
 
     /** The 429 codes. A plain 429 can also arrive without a code. */
     public static final List<String> RATE_LIMIT = list(
@@ -170,6 +185,18 @@ public final class ErrorCodes {
     public static final List<String> REFUND = list(
         PAYMENT_NOT_FOUND, REFUND_NOT_FOUND, PAYMENT_NOT_REFUNDABLE, REFUND_AMOUNT_EXCEEDED,
         IDEMPOTENCY_KEY_REUSED, DUPLICATE_REQUEST, IDEMPOTENCY_KEY_REQUIRED, MERCHANT_API_UNAVAILABLE);
+
+    /**
+     * The codes the terminal payment routes answer with, in the gateway contract's order. Not all
+     * of them arrive as a {@link TerminalPaymentException}: {@code TERMINAL_PAYMENTS_NOT_ENABLED}
+     * and {@code INSUFFICIENT_SCOPE} are HTTP 403 ({@link PermissionException}), and
+     * {@code SERVICE_UNAVAILABLE} is a 503 that the client retries ({@link TransportException}).
+     */
+    public static final List<String> TERMINAL_PAYMENT = list(
+        TERMINAL_NOT_FOUND, TERMINAL_NOT_IN_POS_MODE, TERMINAL_BUSY, TERMINAL_PAYMENT_CURRENCY_MISMATCH,
+        TERMINAL_PAYMENTS_NOT_ENABLED, TERMINAL_PAYMENT_NO_DEVICE, TERMINAL_PAYMENT_MULTIPLE_DEVICES,
+        TERMINAL_PAYMENT_DEVICE_OFFLINE, IDENTITY_UNAVAILABLE, TERMINAL_PAYMENT_NOT_FOUND, INVALID_CURRENCY,
+        IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_REUSED, INSUFFICIENT_SCOPE, SERVICE_UNAVAILABLE);
 
     /** The codes the plan and agreement routes are refused with. */
     public static final List<String> RECURRING = list(

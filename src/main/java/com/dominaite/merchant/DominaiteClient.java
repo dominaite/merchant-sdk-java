@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -66,6 +67,26 @@ public final class DominaiteClient {
     public static final String AGREEMENTS_PATH = "/merchant-api/agreements";
     public static final String WEBHOOKS_PATH = "/merchant-api/webhooks";
     public static final String TRANSACTIONS_PATH = "/merchant-api/transactions";
+    public static final String TERMINAL_PAYMENTS_PATH = "/merchant-api/terminal-payments";
+
+    /**
+     * The default overall limit of {@link #waitForTerminalPayment(String)}: 90 seconds for the app
+     * on the terminal to take the request, 300 seconds for the result, and a margin. The limit is
+     * checked between reads, so one read can run past it.
+     */
+    public static final Duration DEFAULT_TERMINAL_PAYMENT_WAIT = Duration.ofMillis(400_000);
+
+    /** The longest hold the terminal payment read accepts. A larger {@code waitSeconds} is refused. */
+    public static final int TERMINAL_PAYMENT_MAX_WAIT_SECONDS = 25;
+
+    /** A long poll gets this much time on top of its wait, so a small client timeout never cuts it. */
+    private static final Duration LONG_POLL_MARGIN = Duration.ofSeconds(10);
+    /** A read that returns sooner than this without a final status is followed by a short pause. */
+    private static final Duration TERMINAL_PAYMENT_MIN_POLL = Duration.ofSeconds(1);
+    private static final int TERMINAL_PAYMENT_TID_MAX_CODE_POINTS = 50;
+    private static final int TERMINAL_PAYMENT_REFERENCE_MAX_CODE_POINTS = 64;
+    /** Keeps the deadline arithmetic of the wait helper far from a long overflow. */
+    private static final Duration LONGEST_WAIT = Duration.ofDays(3650);
 
     private static final String KEY_ID_PREFIX = "dmk_";
     private static final String SECRET_PREFIX = "dms_";
@@ -85,6 +106,7 @@ public final class DominaiteClient {
     private final int maxRetries;
     private final Sleeper sleeper;
     private final DoubleSupplier random;
+    private final LongSupplier nanoTime;
 
     private DominaiteClient(Builder b) {
         if (b.keyId == null || !b.keyId.startsWith(KEY_ID_PREFIX)) {
@@ -132,6 +154,7 @@ public final class DominaiteClient {
         this.maxRetries = b.maxRetries;
         this.sleeper = b.sleeper != null ? b.sleeper : delay -> Thread.sleep(delay.toMillis());
         this.random = b.random != null ? b.random : () -> ThreadLocalRandom.current().nextDouble();
+        this.nanoTime = b.nanoTime != null ? b.nanoTime : System::nanoTime;
 
         // The API never redirects. Following a 3xx would replay a signed request at whatever
         // host the redirect names, so the client the SDK builds never follows one.
@@ -374,10 +397,16 @@ public final class DominaiteClient {
     /**
      * Refunds a payment, in full or in part.
      *
-     * @param transactionId the payment UUID
+     * @param transactionId the payment UUID. With a payments key, the id a checkout session or a
+     *     charge returned. With a terminal key, the {@link TerminalPaymentTransaction#getId()} of
+     *     a terminal payment you started with {@link #createTerminalPayment}. Each key sees only
+     *     its own kind: the other kind answers 404 {@code PAYMENT_NOT_FOUND}, and so does a
+     *     terminal sale until its read shows the transaction
      * @param request the refund; the idempotency key is required
      * @return the refund; poll it with {@link #getRefund} until it is terminal
      * @throws RefundException when the refund is refused with a code
+     * @throws InsufficientScopeException 403 {@code INSUFFICIENT_SCOPE} for a key that can call no
+     *     refund route, such as a reporting key. A payments key and a terminal key can call it
      */
     public Refund createRefund(String transactionId, RefundRequest request) {
         Objects.requireNonNull(request, "request");
@@ -393,17 +422,159 @@ public final class DominaiteClient {
         return retrying("createRefund", () -> withKey(key, () -> send("POST", path, "", body, key).readRefund()));
     }
 
-    /** Reads one refund of a payment. */
+    /**
+     * Reads one refund of a payment. {@code PAYMENT_NOT_FOUND} means no payment of the kind your
+     * key refunds with this id. A terminal key can call it, like the other two refund methods.
+     */
     public Refund getRefund(String transactionId, String refundId) {
         String path = PAYMENTS_PATH + "/" + normalizeTransactionId(transactionId) + "/refunds/"
             + normalizeHandle(refundId, "refundId must be the Refund.getRefundId() from createRefund");
         return retrying("getRefund", () -> send("GET", path, "", "", "").readRefund());
     }
 
-    /** Lists the refunds of a payment, with the refunded and the refundable amount. */
+    /**
+     * Lists the refunds of a payment, with the refunded and the refundable amount.
+     * {@code PAYMENT_NOT_FOUND} means no payment of the kind your key refunds with this id. A
+     * terminal key can call it, like the other two refund methods.
+     */
     public RefundList listRefunds(String transactionId) {
         String path = PAYMENTS_PATH + "/" + normalizeTransactionId(transactionId) + "/refunds";
         return retrying("listRefunds", () -> send("GET", path, "", "", "").readRefundList());
+    }
+
+    // ---------------------------------------------------------------- terminal payments
+
+    /**
+     * Starts a card payment on one of your terminals from your register. Answers the new payment,
+     * status {@code pending} (HTTP 201), or the same payment on a replay (HTTP 200). Nothing is
+     * charged yet: the Dominaite POS app on the terminal has 90 seconds to take the request, then
+     * the customer pays on the terminal. Follow it with {@link #waitForTerminalPayment(String)}.
+     *
+     * <p>It needs a terminal key (scope {@code terminal-payments}). The idempotency key is
+     * required and signed: derive it from your sale (the receipt or basket id), never per attempt.
+     * The same key with the same body answers the same payment and never starts a second one, so
+     * the client retries this call after a network failure or a 5xx without a code of the route.
+     * The one exception is {@code IDENTITY_UNAVAILABLE} (503): it is the route's own answer and
+     * is never sent again, and a new attempt needs a new key. A new key always starts a new
+     * payment.
+     *
+     * @param request the sale; the idempotency key is required
+     * @return the new payment
+     * @throws TerminalPaymentException when the gateway answered with a code: {@code TERMINAL_BUSY}
+     *     (409, retryable with the SAME key), {@code TERMINAL_NOT_FOUND},
+     *     {@code TERMINAL_NOT_IN_POS_MODE}, {@code TERMINAL_PAYMENT_CURRENCY_MISMATCH},
+     *     {@code IDEMPOTENCY_KEY_REUSED}, and {@code TERMINAL_PAYMENT_NO_DEVICE},
+     *     {@code TERMINAL_PAYMENT_MULTIPLE_DEVICES}, {@code TERMINAL_PAYMENT_DEVICE_OFFLINE} or
+     *     {@code IDENTITY_UNAVAILABLE}, where the request was cancelled and a retry needs a NEW key
+     * @throws PermissionException 403 {@code TERMINAL_PAYMENTS_NOT_ENABLED}, or
+     *     {@link InsufficientScopeException} for a key without the scope
+     */
+    public TerminalPayment createTerminalPayment(TerminalPaymentRequest request) {
+        Objects.requireNonNull(request, "request");
+        String key = IdempotencyKeys.validate(request.getIdempotencyKey());
+        validateTerminalPayment(request);
+        String body = Json.body(request, request.getExtra());
+
+        // IDENTITY_UNAVAILABLE on a 503 is the route's own answer: the request was cancelled and a
+        // retry needs a new key, so it is a TerminalPaymentException and the client never retries
+        // it. SERVICE_UNAVAILABLE on a 503 is a TransportException, retried with the same key.
+        return retrying("createTerminalPayment", () -> withKey(key, () ->
+            send("POST", TERMINAL_PAYMENTS_PATH, "", body, key).readTerminalPayment()));
+    }
+
+    /**
+     * Reads one terminal payment at once. Only a read carries
+     * {@link TerminalPayment#getTransaction()}, the linked payment record, and only once it is
+     * linked. The status is an open string: an unrecognised one comes back as it was sent.
+     *
+     * @param id the id {@link #createTerminalPayment} returned
+     * @throws TerminalPaymentException {@code TERMINAL_PAYMENT_NOT_FOUND} (404) for an id that is
+     *     not yours, or at another location than your key's
+     */
+    public TerminalPayment getTerminalPayment(String id) {
+        String path = terminalPaymentPath(id);
+        // A GET signs the path WITHOUT the query string, an EMPTY idempotency key and an EMPTY body.
+        return retrying("getTerminalPayment", () -> send("GET", path, "", "", "").readTerminalPayment());
+    }
+
+    /**
+     * Reads one terminal payment and holds the answer for up to {@code waitSeconds} until the
+     * status is final. The answer comes early when the status changes, and otherwise with the
+     * status as it is when the wait ends. This call is not cut by a small client
+     * {@link Builder#timeout}: it waits at least {@code waitSeconds} plus 10 seconds.
+     *
+     * @param id the id {@link #createTerminalPayment} returned
+     * @param waitSeconds a whole number from 0 to {@link #TERMINAL_PAYMENT_MAX_WAIT_SECONDS}
+     * @throws ValidationException when {@code waitSeconds} is outside that range
+     * @see #getTerminalPayment(String)
+     */
+    public TerminalPayment getTerminalPayment(String id, int waitSeconds) {
+        String path = terminalPaymentPath(id);
+        if (waitSeconds < 0 || waitSeconds > TERMINAL_PAYMENT_MAX_WAIT_SECONDS) {
+            throw new ValidationException(
+                "waitSeconds must be a whole number from 0 to " + TERMINAL_PAYMENT_MAX_WAIT_SECONDS);
+        }
+        String query = "waitSeconds=" + waitSeconds;
+        Duration longPoll = Duration.ofSeconds(waitSeconds).plus(LONG_POLL_MARGIN);
+        Duration callTimeout = longPoll.compareTo(timeout) > 0 ? longPoll : timeout;
+        return retrying("getTerminalPayment", () ->
+            send("GET", path, query, "", "", callTimeout).readTerminalPayment());
+    }
+
+    /** {@link #waitForTerminalPayment(String, Duration)} with {@link #DEFAULT_TERMINAL_PAYMENT_WAIT}. */
+    public TerminalPayment waitForTerminalPayment(String id) {
+        return waitForTerminalPayment(id, DEFAULT_TERMINAL_PAYMENT_WAIT);
+    }
+
+    /**
+     * Reads a terminal payment with the long poll, again and again, until its status is one of
+     * {@link TerminalPaymentStatuses#FINAL}, and returns that payment.
+     *
+     * <p>A final status is a result, never an exception: {@code approved}, {@code declined},
+     * {@code cancelled}, {@code expired} and {@code unknown} all return. {@code unknown} means the
+     * terminal may have charged the card and we do not know yet. Do not charge the customer again
+     * by any other way (another request, another terminal, cash) until you know. It can still
+     * move to {@code approved} or {@code declined}: read it again later with
+     * {@link #getTerminalPayment(String)}.
+     *
+     * <p>The limit is checked between reads, so one read can run past it: a long poll holds up to
+     * 25 seconds, and the client's retries on a network error or a 5xx add more. If the limit
+     * passes first, the last payment read is returned with a status that is not final: check
+     * {@link TerminalPayment#isFinal()} before you act on it. A status this SDK does not know
+     * counts as not final.
+     *
+     * <p>An exception thrown here does not mean the payment failed: it may still be live on the
+     * terminal. Read it again, and never start a second one for the sale. An interrupt of the
+     * calling thread restores the interrupt flag and throws a {@link TransportException}.
+     *
+     * @param id the id {@link #createTerminalPayment} returned
+     * @param giveUpAfter the overall limit, 0 or more. Zero reads once. It is checked between
+     *     reads, so one read can run past it
+     * @return the payment with a final status, or the last payment read when the limit passed
+     */
+    public TerminalPayment waitForTerminalPayment(String id, Duration giveUpAfter) {
+        String normalized = normalizeUuid(id, TERMINAL_PAYMENT_ID_MESSAGE);
+        if (giveUpAfter == null || giveUpAfter.isNegative()) {
+            throw new ValidationException("giveUpAfter must be a duration of 0 or more");
+        }
+        Duration limit = giveUpAfter.compareTo(LONGEST_WAIT) > 0 ? LONGEST_WAIT : giveUpAfter;
+        long deadline = nanoTime.getAsLong() + limit.toNanos();
+        while (true) {
+            long started = nanoTime.getAsLong();
+            long remainingNanos = Math.max(0, deadline - started);
+            long remainingSeconds = (remainingNanos + 999_999_999L) / 1_000_000_000L;
+            int waitSeconds = (int) Math.min(TERMINAL_PAYMENT_MAX_WAIT_SECONDS, remainingSeconds);
+            TerminalPayment payment = getTerminalPayment(normalized, waitSeconds);
+            long now = nanoTime.getAsLong();
+            if (payment.isFinal() || now - deadline >= 0) {
+                return payment;
+            }
+            // A read that came back at once without a final status must not turn into a tight loop.
+            long tookNanos = now - started;
+            if (tookNanos < TERMINAL_PAYMENT_MIN_POLL.toNanos()) {
+                pause(Duration.ofNanos(Math.min(TERMINAL_PAYMENT_MIN_POLL.toNanos(), deadline - now)));
+            }
+        }
     }
 
     // ---------------------------------------------------------------- plans
@@ -633,6 +804,12 @@ public final class DominaiteClient {
     }
 
     private Reply send(String method, String path, String query, String body, String idempotencyKey) {
+        return send(method, path, query, body, idempotencyKey, timeout);
+    }
+
+    /** One attempt. {@code callTimeout} replaces the client's timeout for this call only. */
+    private Reply send(String method, String path, String query, String body, String idempotencyKey,
+            Duration callTimeout) {
         String timestamp = Long.toString(Instant.now().getEpochSecond());
         // The signed path is the canonical path only: never the base URL's own prefix, never
         // the query string.
@@ -645,7 +822,7 @@ public final class DominaiteClient {
             throw new ValidationException("baseUrl is not a valid URL: " + baseUrl);
         }
         HttpRequest.Builder request = HttpRequest.newBuilder(uri)
-            .timeout(timeout)
+            .timeout(callTimeout)
             // Some edges block requests without a real User-Agent, so always send one.
             .header("User-Agent", userAgent)
             .header("X-Api-Key-Id", keyId)
@@ -784,6 +961,37 @@ public final class DominaiteClient {
             "transactionId must be the payment UUID returned by createCheckoutSession or a charge");
     }
 
+    private static final String TERMINAL_PAYMENT_ID_MESSAGE =
+        "id must be the terminal payment id returned by createTerminalPayment";
+
+    private static String terminalPaymentPath(String id) {
+        // The gateway signs the id in lowercase hyphenated form.
+        return TERMINAL_PAYMENTS_PATH + "/" + normalizeUuid(id, TERMINAL_PAYMENT_ID_MESSAGE);
+    }
+
+    private static void validateTerminalPayment(TerminalPaymentRequest request) {
+        String tid = request.getTid();
+        if (tid == null || tid.trim().isEmpty()) {
+            throw new ValidationException("tid must be the terminal's TID, a non-empty string");
+        }
+        if (tid.codePointCount(0, tid.length()) > TERMINAL_PAYMENT_TID_MAX_CODE_POINTS) {
+            throw new ValidationException("tid must be at most " + TERMINAL_PAYMENT_TID_MAX_CODE_POINTS + " characters");
+        }
+        if (request.getAmount() <= 0) {
+            throw new ValidationException(
+                "amount must be a positive integer in MINOR units (e.g. 2500 for 25.00 EUR)");
+        }
+        if (request.getCurrency() == null || !CURRENCY.matcher(request.getCurrency()).matches()) {
+            throw new ValidationException("currency must be a three-letter uppercase ISO 4217 code, e.g. EUR");
+        }
+        String reference = request.getReference();
+        if (reference != null
+                && reference.codePointCount(0, reference.length()) > TERMINAL_PAYMENT_REFERENCE_MAX_CODE_POINTS) {
+            throw new ValidationException(
+                "reference must be at most " + TERMINAL_PAYMENT_REFERENCE_MAX_CODE_POINTS + " characters");
+        }
+    }
+
     private static String normalizeUuid(String value, String message) {
         String normalized = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
         if (!UUID_TEXT.matcher(normalized).matches()) {
@@ -905,6 +1113,21 @@ public final class DominaiteClient {
             interrupted.setIdempotencyKey(failure.getIdempotencyKey());
             interrupted.setRequestId(failure.getRequestId());
             throw interrupted;
+        }
+    }
+
+    /**
+     * Waits between two reads of the terminal payment wait. An interrupt restores the interrupt
+     * flag and throws a {@link TransportException}: the payment may still be live on the terminal.
+     */
+    private void pause(Duration delay) {
+        try {
+            sleeper.sleep(delay);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TransportException("The wait for the terminal payment was interrupted. The payment may "
+                + "still be live on the terminal: read it again, and never start a second one for the sale.",
+                null, null, e);
         }
     }
 
@@ -1076,6 +1299,28 @@ public final class DominaiteClient {
             return list;
         }
 
+        TerminalPayment readTerminalPayment() {
+            if (status >= 400) {
+                String code = errorCode();
+                // A coded 4xx of the route, and IDENTITY_UNAVAILABLE on its own 503. Any other 5xx
+                // is a TransportException the client retries (SERVICE_UNAVAILABLE), and a 404 with
+                // no code (terminal payments switched off for the platform) is a plain ApiException.
+                if (code != null && ErrorCodes.TERMINAL_PAYMENT.contains(code)
+                        && (status < 500 || ErrorCodes.IDENTITY_UNAVAILABLE.equals(code))) {
+                    String message = errorMessage();
+                    throw tag(new TerminalPaymentException(status, code,
+                        message != null ? message : "The terminal payment request was refused.", envelope));
+                }
+                throw tag(rejection());
+            }
+            JsonNode data = data();
+            if (data == null || Json.text(data, "id") == null || Json.text(data, "status") == null) {
+                throw tag(new ApiException(status, null,
+                    "The Dominaite API answered the terminal payment without a payment body.", envelope));
+            }
+            return read(data, TerminalPayment.class, "terminal payment");
+        }
+
         StorefrontException storefrontRefusal() {
             String code = errorCode();
             if (code == null || !ErrorCodes.STOREFRONT.contains(code)) {
@@ -1123,6 +1368,11 @@ public final class DominaiteClient {
                 return new PermissionException(code, "Verify-only sessions are not enabled for this account. "
                     + "We switch it on for your account. Contact Dominaite support to ask for it.");
             }
+            if (ErrorCodes.TERMINAL_PAYMENTS_NOT_ENABLED.equals(code)) {
+                return new PermissionException(code, "Terminal payments are not switched on for the terminal's "
+                    + "location. Nothing was created. An Owner or Admin of your account switches them on in "
+                    + "the location's settings.");
+            }
             return new PermissionException(code != null ? code : "FORBIDDEN",
                 message != null ? message : "This API key is not allowed to make this call (HTTP 403).");
         }
@@ -1142,6 +1392,8 @@ public final class DominaiteClient {
                 ((Refund) value).setRaw(node);
             } else if (value instanceof RefundList) {
                 ((RefundList) value).setRaw(node);
+            } else if (value instanceof TerminalPayment) {
+                ((TerminalPayment) value).setRaw(node);
             } else if (value instanceof Plan) {
                 ((Plan) value).setRaw(node);
             } else if (value instanceof Agreement) {
@@ -1170,6 +1422,7 @@ public final class DominaiteClient {
         private int maxRetries = DEFAULT_MAX_RETRIES;
         private Sleeper sleeper;
         private DoubleSupplier random;
+        private LongSupplier nanoTime;
 
         private Builder() {
         }
@@ -1249,6 +1502,12 @@ public final class DominaiteClient {
 
         Builder random(DoubleSupplier random) {
             this.random = random;
+            return this;
+        }
+
+        /** The clock of the limit of {@link DominaiteClient#waitForTerminalPayment}. Tests swap it. */
+        Builder nanoTime(LongSupplier nanoTime) {
+            this.nanoTime = nanoTime;
             return this;
         }
 

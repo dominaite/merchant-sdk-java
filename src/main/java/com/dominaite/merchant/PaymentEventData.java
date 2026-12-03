@@ -29,6 +29,7 @@ public final class PaymentEventData {
     private StoredPaymentMethod storedPaymentMethod;
     private boolean verifyOnly;
     private String declineClass;
+    private PaymentEventTerminalPayment terminalPayment;
     @JsonIgnore
     private JsonNode raw;
 
@@ -118,6 +119,15 @@ public final class PaymentEventData {
     /** One of {@link DeclineClasses}, or null. */
     public String getDeclineClass() {
         return declineClass;
+    }
+
+    /**
+     * On a payment taken on a terminal that you started with
+     * {@link DominaiteClient#createTerminalPayment}: which terminal payment it was. Null on every
+     * other event, so check it before you read it.
+     */
+    public PaymentEventTerminalPayment getTerminalPayment() {
+        return terminalPayment;
     }
 
     /** The JSON object this was read from, with every field, also the ones this class does not model. */

@@ -225,6 +225,59 @@ final class ReadmeSamples {
         long refundable = refunds.getRefundableAmount();
     }
 
+    static void terminalPayments() {
+        DominaiteClient client = DominaiteClient.builder()
+            .keyId(System.getenv("DOMINAITE_TERMINAL_KEY_ID"))
+            .secret(System.getenv("DOMINAITE_TERMINAL_SECRET"))
+            .baseUrl(System.getenv("DOMINAITE_BASE_URL"))
+            .build();
+
+        try {
+            TerminalPayment payment = client.createTerminalPayment(TerminalPaymentRequest.builder()
+                .tid("T0001234")        // the TID you see on the terminal
+                .amount(10100)          // minor units: 101.00 EUR
+                .currency("EUR")
+                .reference("receipt-1042") // optional, your own reference
+                .idempotencyKey(IdempotencyKeys.forOrder("terminal", "receipt-1042", 10100, "EUR"))
+                .build());
+
+            // Reads again and again (25 second long polls) until the status is final.
+            TerminalPayment result = client.waitForTerminalPayment(payment.getId());
+
+            switch (result.getStatus()) {
+                case TerminalPaymentStatuses.APPROVED:
+                    // Paid. result.getResult() can have the card scheme and the masked card number.
+                    // getTransaction() is the payment record. It can arrive later than the status:
+                    // read the payment again with getTerminalPayment(payment.getId()).
+                    break;
+                case TerminalPaymentStatuses.DECLINED:  // the terminal reported no charge
+                case TerminalPaymentStatuses.EXPIRED:   // no app took the request within 90 seconds
+                case TerminalPaymentStatuses.CANCELLED: // no app took the request, and none can take it now
+                    // Read getTransaction() before you take another payment: a payment record
+                    // that shows a charge wins. A new attempt needs a NEW idempotency key.
+                    break;
+                case TerminalPaymentStatuses.UNKNOWN:
+                    // The terminal may have charged the card. Do NOT charge again by any other way.
+                    // Read the payment again later with getTerminalPayment(payment.getId()).
+                    break;
+                default:
+                    // The time limit passed first, or a status this SDK does not know: not final.
+            }
+        } catch (TerminalPaymentException error) {
+            if (ErrorCodes.TERMINAL_BUSY.equals(error.getCode())) {
+                // Another request is on this terminal. Retry with the SAME key once it ended.
+            }
+        }
+    }
+
+    static void terminalPaymentCalls(DominaiteClient client) {
+        TerminalPayment polled = client.getTerminalPayment("3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b", 25);
+        TerminalPayment limited = client.waitForTerminalPayment(
+            "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b", Duration.ofMinutes(2));
+        boolean done = limited.isFinal();
+        List<String> codes = ErrorCodes.TERMINAL_PAYMENT;
+    }
+
     static void transactions(DominaiteClient client) {
         ListTransactionsRequest request = ListTransactionsRequest.builder()
             .from(Instant.parse("2026-10-01T00:00:00Z"))
