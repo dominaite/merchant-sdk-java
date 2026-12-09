@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `CheckoutSessionRequest.Builder.skipPayerFields(List<String>)` lists payer fields the widget
+  must not ask for: `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode`, `state`.
+  The gateway refuses another value with 400 `INVALID_SELECTION`. It is left out of the body when
+  not set.
+
+### Changed
+
+- The `saveCard` docs now say that `false` also hides the save-card checkbox of the checkout, and
+  that `true` pre-ticks and hides it.
+
 ## 0.7.0
 
 ### Breaking
