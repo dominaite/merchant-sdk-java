@@ -133,6 +133,14 @@ billing address (`address`, `city`, `postalCode`, and `state` for the United Sta
 Australia). The widget does not ask the payer for a field that you send. A value that is too long
 fails with 400 `VALIDATION_ERROR`, code `MAX_LENGTH`.
 
+To stop the widget from asking for a payer field you do not have, list it in `skipPayerFields`,
+for example `.skipPayerFields(List.of("phone", "address", "city", "postalCode", "state"))`. The
+values are `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode` and `state`. Any other
+value fails with 400 `INVALID_SELECTION`. The email cannot be skipped on a card payment: send
+`customer.email`, or the widget asks for it. Fields you do send are hidden anyway. It applies to
+the widget only, card fields never ask for these. A request that never sets it sends the same
+bytes as before.
+
 Show the widget with the two cashier values:
 
 ```html
@@ -407,9 +415,12 @@ Browser events are for the screen of the payer only. Mark the order paid only fr
 
 ## Stored payment methods (recurring)
 
-A session can ask the payer to save their card. Set `saveCard(true)` on the request. Nothing else
-about the session changes. A request that never sets it sends the same bytes as before (null is
-left out, not sent as `false`).
+A session can ask the payer to save their card. Set `saveCard(true)` on the request. You assert
+that the cardholder agreed on your page, so the checkout's own save-card checkbox is pre-ticked and
+hidden. `saveCard(false)` makes a one-off payment and hides that checkbox, so the payer is never
+offered card saving. Leave it unset for a one-off payment where the checkout shows the checkbox. A
+request that never sets it sends the same bytes as before (null is left out, not sent as `false`).
+The gateway forces it on when `agreementId` is set.
 
 When that session is paid, `getStatus` has a `getStoredPaymentMethod()`: an id, the brand, the last
 four digits, the expiry and a status (`active`, `revoked`, `expired` or `retired`). `retired` means
