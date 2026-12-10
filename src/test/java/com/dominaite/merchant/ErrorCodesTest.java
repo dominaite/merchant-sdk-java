@@ -27,6 +27,7 @@ class ErrorCodesTest {
         groups.put("storefront", ErrorCodes.STOREFRONT);
         groups.put("transient", ErrorCodes.TRANSIENT);
         groups.put("validation", ErrorCodes.VALIDATION);
+        groups.put("versioning", ErrorCodes.VERSIONING);
         return groups;
     }
 

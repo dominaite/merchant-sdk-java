@@ -771,7 +771,7 @@ response arrived.
 | `ChargeException` | `chargePaymentMethod` got an error code instead of a charge, also a 404 `PAYMENT_METHOD_NOT_FOUND` or `AGREEMENT_NOT_FOUND`. | See [Stored payment methods](#stored-payment-methods-recurring). |
 | `RefundException` | A refund call got an error code instead of a refund. | See [Refunds](#refunds). |
 | `RevokeException` | `revokePaymentMethod` was refused: 502 or 503. Nothing changed. | Retry later on 503. Contact support on 502. |
-| `ApiException` | Any other refusal or unexpected answer, also a 3xx. `getRawResult()` has the whole envelope: the field errors of a 400 are in `error.validationErrors`. | Read the status and the code. A 404 from `getStatus` is an unknown transaction id. |
+| `ApiException` | Any other refusal or unexpected answer, also a 3xx, such as a 400 `UNSUPPORTED_API_VERSION`. `getRawResult()` has the whole envelope: the field errors of a 400 are in `error.validationErrors`. | Read the status and the code. A 404 from `getStatus` is an unknown transaction id. |
 | `ValidationException` | A bad argument: an amount that is not positive, a missing field, a missing idempotency key, a malformed key id. | Fix the call. Nothing was sent. |
 | `WebhookVerificationException` | A webhook delivery failed verification. `getReason()` says why. | Answer 400. Do not process the body. |
 
