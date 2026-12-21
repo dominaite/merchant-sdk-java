@@ -2,8 +2,10 @@ package com.dominaite.merchant;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -13,7 +15,7 @@ import java.util.UUID;
  */
 @JsonPropertyOrder({
     "amount", "currency", "orderReference", "customer", "country", "language", "theme", "description",
-    "locationId", "saveCard", "agreementId", "consent", "integration", "verifyOnly"})
+    "locationId", "saveCard", "skipPayerFields", "agreementId", "consent", "integration", "verifyOnly"})
 public final class CheckoutSessionRequest {
 
     private final long amount;
@@ -26,6 +28,7 @@ public final class CheckoutSessionRequest {
     private final String description;
     private final UUID locationId;
     private final Boolean saveCard;
+    private final List<String> skipPayerFields;
     private final String agreementId;
     private final AgreementConsent consent;
     private final String integration;
@@ -46,6 +49,8 @@ public final class CheckoutSessionRequest {
         this.description = b.description;
         this.locationId = b.locationId;
         this.saveCard = b.saveCard;
+        this.skipPayerFields = b.skipPayerFields == null
+            ? null : Collections.unmodifiableList(new ArrayList<>(b.skipPayerFields));
         this.agreementId = b.agreementId;
         this.consent = b.consent;
         this.integration = b.integration;
@@ -71,6 +76,7 @@ public final class CheckoutSessionRequest {
         b.description = description;
         b.locationId = locationId;
         b.saveCard = saveCard;
+        b.skipPayerFields = skipPayerFields;
         b.agreementId = agreementId;
         b.consent = consent;
         b.integration = integration;
@@ -120,6 +126,10 @@ public final class CheckoutSessionRequest {
         return saveCard;
     }
 
+    public List<String> getSkipPayerFields() {
+        return skipPayerFields;
+    }
+
     public String getAgreementId() {
         return agreementId;
     }
@@ -157,6 +167,7 @@ public final class CheckoutSessionRequest {
         private String description;
         private UUID locationId;
         private Boolean saveCard;
+        private List<String> skipPayerFields;
         private String agreementId;
         private AgreementConsent consent;
         private String integration;
@@ -224,9 +235,29 @@ public final class CheckoutSessionRequest {
             return this;
         }
 
-        /** Ask the payer to save the card for later charges with chargePaymentMethod. */
+        /**
+         * {@code true} asks the checkout to save the card for later charges with
+         * chargePaymentMethod. You assert that the cardholder agreed on your page: the checkout's
+         * own save-card checkbox is pre-ticked and hidden. {@code false} makes a one-off payment
+         * and hides that checkbox, so the payer is never offered card saving. Leave it null for a
+         * one-off payment where the checkout shows the checkbox. The gateway forces it on when
+         * agreementId is set.
+         */
         public Builder saveCard(Boolean saveCard) {
             this.saveCard = saveCard;
+            return this;
+        }
+
+        /**
+         * Payer fields the widget must not ask for, even when you do not send them in customer.
+         * Any of {@code firstName}, {@code lastName}, {@code phone}, {@code address},
+         * {@code city}, {@code postalCode}, {@code state}. Another value is refused with 400
+         * {@code INVALID_SELECTION}. The email cannot be skipped on a card payment: send
+         * customer.email, or the widget asks for it. Fields you send are hidden anyway, so list
+         * only the ones you do not have. Widget only: card fields never ask for these.
+         */
+        public Builder skipPayerFields(List<String> skipPayerFields) {
+            this.skipPayerFields = skipPayerFields;
             return this;
         }
 

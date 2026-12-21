@@ -16,14 +16,14 @@ Maven:
 <dependency>
   <groupId>com.dominaite</groupId>
   <artifactId>merchant-sdk</artifactId>
-  <version>0.7.0</version>
+  <version>0.8.0</version>
 </dependency>
 ```
 
 Gradle:
 
 ```groovy
-implementation 'com.dominaite:merchant-sdk:0.7.0'
+implementation 'com.dominaite:merchant-sdk:0.8.0'
 ```
 
 The package is `com.dominaite.merchant`. The JAR has the automatic module name
@@ -137,6 +137,14 @@ billing address (`address`, `city`, `postalCode`, and `state` for the United Sta
 Australia). The widget does not ask the payer for a field that you send. A value that is too long
 fails with 400 `VALIDATION_ERROR`, code `MAX_LENGTH`.
 
+To stop the widget from asking for a payer field you do not have, list it in `skipPayerFields`,
+for example `.skipPayerFields(List.of("phone", "address", "city", "postalCode", "state"))`. The
+values are `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode` and `state`. Any other
+value fails with 400 `INVALID_SELECTION`. The email cannot be skipped on a card payment: send
+`customer.email`, or the widget asks for it. Fields you do send are hidden anyway. It applies to
+the widget only, card fields never ask for these. A request that never sets it sends the same
+bytes as before.
+
 Show the widget with the two cashier values:
 
 ```html
@@ -223,7 +231,7 @@ base URL with a 45 second timeout. The builder takes:
 | `httpClient` | Your own `java.net.http.HttpClient`, for a proxy or your own executor. Build it with `followRedirects(HttpClient.Redirect.NEVER)`. The SDK still sets `timeout` on each request. |
 
 The SDK sends the User-Agent `dominaite-java/<version> (java <java.version>)`, for example
-`dominaite-java/0.7.0 (java 21.0.4)`, then your suffix.
+`dominaite-java/0.8.0 (java 21.0.4)`, then your suffix.
 
 Make one client for each process. The client is thread-safe and holds one `HttpClient` with its
 connection pool.
@@ -411,9 +419,12 @@ Browser events are for the screen of the payer only. Mark the order paid only fr
 
 ## Stored payment methods (recurring)
 
-A session can ask the payer to save their card. Set `saveCard(true)` on the request. Nothing else
-about the session changes. A request that never sets it sends the same bytes as before (null is
-left out, not sent as `false`).
+A session can ask the payer to save their card. Set `saveCard(true)` on the request. You assert
+that the cardholder agreed on your page, so the checkout's own save-card checkbox is pre-ticked and
+hidden. `saveCard(false)` makes a one-off payment and hides that checkbox, so the payer is never
+offered card saving. Leave it unset for a one-off payment where the checkout shows the checkbox. A
+request that never sets it sends the same bytes as before (null is left out, not sent as `false`).
+The gateway forces it on when `agreementId` is set.
 
 When that session is paid, `getStatus` has a `getStoredPaymentMethod()`: an id, the brand, the last
 four digits, the expiry and a status (`active`, `revoked`, `expired` or `retired`). `retired` means
@@ -894,7 +905,7 @@ response arrived.
 | `RefundException` | A refund call got an error code instead of a refund. | See [Refunds](#refunds). |
 | `TerminalPaymentException` | A terminal payment route got one of the terminal payment codes (`ErrorCodes.TERMINAL_PAYMENT`) instead of a payment. `isRetryable()` is true for `TERMINAL_BUSY`. | See [Register payments](#register-payments-terminal-payments). |
 | `RevokeException` | `revokePaymentMethod` was refused: 502 or 503. Nothing changed. | Retry later on 503. Contact support on 502. |
-| `ApiException` | Any other refusal or unexpected answer, also a 3xx. `getRawResult()` has the whole envelope: the field errors of a 400 are in `error.validationErrors`. | Read the status and the code. A 404 from `getStatus` is an unknown transaction id. |
+| `ApiException` | Any other refusal or unexpected answer, also a 3xx, such as a 400 `UNSUPPORTED_API_VERSION`. `getRawResult()` has the whole envelope: the field errors of a 400 are in `error.validationErrors`. | Read the status and the code. A 404 from `getStatus` is an unknown transaction id. |
 | `ValidationException` | A bad argument: an amount that is not positive, a missing field, a missing idempotency key, a malformed key id. | Fix the call. Nothing was sent. |
 | `WebhookVerificationException` | A webhook delivery failed verification. `getReason()` says why. | Answer 400. Do not process the body. |
 

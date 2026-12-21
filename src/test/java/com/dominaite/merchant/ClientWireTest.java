@@ -89,6 +89,22 @@ class ClientWireTest {
     }
 
     @Test
+    void skipPayerFieldsReachTheBodyInOrderAndAreLeftOutWhenNotSet() throws Exception {
+        try (MockServer server = new MockServer()) {
+            server.respondData(201, SESSION);
+
+            server.client().createCheckoutSession(session()
+                .skipPayerFields(java.util.List.of("phone", "firstName", "postalCode"))
+                .build());
+            assertTrue(server.last().body.contains("\"skipPayerFields\":[\"phone\",\"firstName\",\"postalCode\"]"));
+
+            server.respondData(201, SESSION);
+            server.client().createCheckoutSession(session().build());
+            assertFalse(server.last().body.contains("skipPayerFields"));
+        }
+    }
+
+    @Test
     void anAgreementSessionSendsTheConsent() throws Exception {
         try (MockServer server = new MockServer()) {
             server.respondData(201, SESSION);

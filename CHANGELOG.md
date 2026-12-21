@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.9.0 (unreleased)
 
 ### Added
 
@@ -21,12 +21,28 @@
   webhook data, with `PaymentEventTerminalPayment`.
 - A 403 `TERMINAL_PAYMENTS_NOT_ENABLED` is a `PermissionException` with a message that says where
   to switch terminal payments on.
+- The SDK knows the error code `UNSUPPORTED_API_VERSION` (400, not retried), from contract version
+  2026-10-17. See `ErrorCodes.UNSUPPORTED_API_VERSION` and `ErrorCodes.VERSIONING`.
 
 ### Changed
 
 - A terminal key refunds the sales its own terminal payments started, through
   `TerminalPaymentTransaction.getId()`. A payments key still refunds online payments only. Each
   key gets 404 `PAYMENT_NOT_FOUND` for a payment of the other kind.
+
+## 0.8.0
+
+### Added
+
+- `CheckoutSessionRequest.Builder.skipPayerFields(List<String>)` lists payer fields the widget
+  must not ask for: `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode`, `state`.
+  The gateway refuses another value with 400 `INVALID_SELECTION`. It is left out of the body when
+  not set.
+
+### Changed
+
+- The `saveCard` docs now say that `false` also hides the save-card checkbox of the checkout, and
+  that `true` pre-ticks and hides it.
 
 ## 0.7.0
 

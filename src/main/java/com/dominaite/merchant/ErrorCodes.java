@@ -104,6 +104,9 @@ public final class ErrorCodes {
     public static final String IDENTITY_UNAVAILABLE = "IDENTITY_UNAVAILABLE";
     public static final String TERMINAL_PAYMENT_NOT_FOUND = "TERMINAL_PAYMENT_NOT_FOUND";
 
+    // API version (HTTP 400). Nothing ran; error.params has "requested" and "supported".
+    public static final String UNSUPPORTED_API_VERSION = "UNSUPPORTED_API_VERSION";
+
     // Field codes in error.validationErrors[].code of a 400.
     public static final String REQUIRED = "REQUIRED";
     public static final String MIN_VALUE = "MIN_VALUE";
@@ -154,6 +157,12 @@ public final class ErrorCodes {
     public static final List<String> VALIDATION = list(
         REQUIRED, MIN_VALUE, MAX_LENGTH, INVALID_FORMAT, INVALID_SELECTION, DATE_IN_FUTURE, INVALID_EMAIL,
         INVALID_CURRENCY);
+
+    /**
+     * The codes the gateway contract lists under {@code versioning}: HTTP 400, never retried. The SDK
+     * sends no {@code Dominaite-Version} header, so only your own HTTP code can see it.
+     */
+    public static final List<String> VERSIONING = list(UNSUPPORTED_API_VERSION);
 
     /**
      * The codes of a checkout session answered with {@code success: false}. A
