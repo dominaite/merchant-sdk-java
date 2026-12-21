@@ -605,7 +605,8 @@ try {
         .amount(10100)          // minor units: 101.00 EUR
         .currency("EUR")
         .reference("receipt-1042") // optional, your own reference
-        .idempotencyKey(IdempotencyKeys.forOrder("terminal", "receipt-1042", 10100, "EUR"))
+        // The order id carries the attempt: receipt-1042-a1 is attempt 1 of this sale.
+        .idempotencyKey(IdempotencyKeys.forOrder("terminal", "receipt-1042-a1", 10100, "EUR"))
         .build());
 
     // Reads again and again (25 second long polls) until the status is final.
@@ -621,7 +622,7 @@ try {
         case TerminalPaymentStatuses.EXPIRED:   // no app took the request within 90 seconds
         case TerminalPaymentStatuses.CANCELLED: // no app took the request, and none can take it now
             // Read getTransaction() before you take another payment: a payment record
-            // that shows a charge wins. A new attempt needs a NEW idempotency key.
+            // that shows a charge wins. A new attempt needs a NEW idempotency key: the next number, receipt-1042-a2.
             break;
         case TerminalPaymentStatuses.UNKNOWN:
             // The terminal may have charged the card. Do NOT charge again by any other way.
@@ -640,8 +641,7 @@ try {
 The calls:
 
 - `createTerminalPayment(TerminalPaymentRequest)` answers the new payment in status `pending`
-  (HTTP 201). The idempotency key is required and signed. Derive it from your sale, never per
-  attempt. The same key with the same body answers the same payment (HTTP 200) and never starts a
+  (HTTP 201). The idempotency key is required and signed. Derive it from your sale and its attempt number, never at random per call. A retry of the same attempt (network error, 5xx) sends the same key. A new attempt uses the next number. Store the attempt count with the sale, so a crash cannot reuse or skip one. The same key with the same body answers the same payment (HTTP 200) and never starts a
   second one, so the client retries this call after a network failure or a 5xx, safely. The one
   exception is `IDENTITY_UNAVAILABLE` (503): it is the route's own answer and is never sent
   again. A new attempt needs a new key. A new key always starts a new payment.
