@@ -132,7 +132,11 @@ public final class CheckoutStatus extends ApiResult {
         return TransactionStatuses.SUCCEEDED.equals(status);
     }
 
-    /** True when the status does not change any more by itself. */
+    /**
+     * True when the status does not change any more by itself. For a terminal payment (register
+     * payment) use {@link TerminalPayment#isFinal()} or {@link TerminalPaymentStatuses#FINAL}
+     * instead.
+     */
     public boolean isTerminal() {
         return TransactionStatuses.SUCCEEDED.equals(status)
             || TransactionStatuses.FAILED.equals(status)

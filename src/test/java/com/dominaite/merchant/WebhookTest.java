@@ -178,6 +178,22 @@ class WebhookTest {
     }
 
     @Test
+    void aPaymentEventOfATerminalPaymentCarriesWhichOne() {
+        String body = "{\"id\":\"e6\",\"type\":\"payment.succeeded\",\"data\":{\"transactionId\":\"t\","
+            + "\"status\":\"succeeded\",\"amount\":10100,\"currency\":\"EUR\",\"terminalPayment\":{"
+            + "\"id\":\"3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b\",\"terminalReference\":\"TP0123456789ABCDEF\","
+            + "\"reference\":null}}}";
+        PaymentEventTerminalPayment terminal = Webhooks.verifyAndParse(
+            body, "t=" + TS + ",v1=" + sign(TS, body), SECRET, TOL, TIMESTAMP).getPayment().getTerminalPayment();
+        assertEquals("3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b", terminal.getId());
+        assertEquals("TP0123456789ABCDEF", terminal.getTerminalReference());
+        assertNull(terminal.getReference());
+
+        // An online payment has none.
+        assertNull(Webhooks.verifyAndParse(BODY, HEADER, SECRET, TOL, TIMESTAMP).getPayment().getTerminalPayment());
+    }
+
+    @Test
     void aChargeEventCarriesTheCardAndToleratesExplicitNulls() {
         String charge = "{\"id\":\"e4\",\"type\":\"charge.failed\",\"createdAt\":\"2026-10-17T10:00:00Z\","
             + "\"data\":{\"chargeId\":\"ch_1\",\"transactionId\":null,\"storedPaymentMethodId\":\"pm_1\","
