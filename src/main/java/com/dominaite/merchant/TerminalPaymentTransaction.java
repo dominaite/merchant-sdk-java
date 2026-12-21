@@ -24,8 +24,10 @@ public final class TerminalPaymentTransaction {
     }
 
     /**
-     * The payment record's status now, a string like the status of the terminal payment. For
-     * money, the payment record wins over {@link TerminalPayment#getStatus()}.
+     * The payment record's own status now, one of {@link TransactionStatuses#ALL} such as
+     * {@code succeeded}. It is NOT a terminal payment status: never compare it with
+     * {@code approved} or {@code declined}. The value is open. For money, the payment record wins
+     * over {@link TerminalPayment#getStatus()}.
      */
     public String getStatus() {
         return status;

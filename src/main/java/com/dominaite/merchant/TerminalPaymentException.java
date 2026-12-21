@@ -16,7 +16,10 @@ import com.fasterxml.jackson.databind.JsonNode;
  * <li>{@code TERMINAL_PAYMENT_NO_DEVICE}, {@code TERMINAL_PAYMENT_MULTIPLE_DEVICES},
  * {@code TERMINAL_PAYMENT_DEVICE_OFFLINE} (409) and {@code IDENTITY_UNAVAILABLE} (503): the
  * request was created and cancelled at once. The same key answers that cancelled request. Fix
- * the cause, then use a NEW key. The client does not retry these.</li>
+ * the cause, then use a NEW key. The client does not retry these.
+ * {@code TERMINAL_PAYMENT_DEVICE_OFFLINE} means the app showed no sign of life for 2 minutes:
+ * if the terminal was only asleep, wake it and retry at once with a NEW key.
+ * {@code IDENTITY_UNAVAILABLE} can also be retried at once with a NEW key.</li>
  * <li>{@code IDEMPOTENCY_KEY_REUSED} (422): the key was first used for another tid, amount,
  * currency or reference. {@code IDEMPOTENCY_KEY_REQUIRED} (400): the key was missing or too
  * long.</li>
