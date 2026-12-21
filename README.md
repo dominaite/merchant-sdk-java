@@ -662,6 +662,11 @@ The calls:
   payment again, and never start a second one for the sale. An interrupt of the calling thread
   restores the interrupt flag and throws a `TransportException`.
 
+A `cancelled` payment carries `getCancelReason()`, the code the create answered, and it is null
+on every other status. After `TERMINAL_PAYMENT_DEVICE_OFFLINE` or `IDENTITY_UNAVAILABLE`, start
+again with a new idempotency key. After `TERMINAL_PAYMENT_NO_DEVICE` or
+`TERMINAL_PAYMENT_MULTIPLE_DEVICES`, fix the terminal app first.
+
 The status is one of `TerminalPaymentStatuses.ALL`: `pending`, `claimed`, or one of
 `TerminalPaymentStatuses.FINAL`: `approved`, `declined`, `unknown`, `cancelled`, `expired`. A final
 status is a result, not an exception, and the wait helper never throws for one. The status is

@@ -19,6 +19,7 @@
   both lists): use `TerminalPayment.isFinal()`.
 - `PaymentEventData.getTerminalPayment()` on the `payment.succeeded` and `payment.failed`
   webhook data, with `PaymentEventTerminalPayment`.
+- `TerminalPayment.getCancelReason()`: on a cancelled payment, the code the create answered (null otherwise).
 - A 403 `TERMINAL_PAYMENTS_NOT_ENABLED` is a `PermissionException` with a message that says where
   to switch terminal payments on.
 - The SDK knows the error code `UNSUPPORTED_API_VERSION` (400, not retried), from contract version

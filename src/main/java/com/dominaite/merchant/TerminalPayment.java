@@ -23,6 +23,7 @@ public final class TerminalPayment extends ApiResult {
     private Instant completedAt;
     private TerminalPaymentResult result;
     private TerminalPaymentTransaction transaction;
+    private String cancelReason;
     @JsonIgnore
     private JsonNode raw;
 
@@ -98,6 +99,16 @@ public final class TerminalPayment extends ApiResult {
      */
     public TerminalPaymentTransaction getTransaction() {
         return transaction;
+    }
+
+    /**
+     * Set on a {@code cancelled} payment only, else null: the code the create answered, for
+     * example {@code TERMINAL_PAYMENT_NO_DEVICE}, {@code TERMINAL_PAYMENT_MULTIPLE_DEVICES},
+     * {@code TERMINAL_PAYMENT_DEVICE_OFFLINE} or {@code IDENTITY_UNAVAILABLE}. The value is open:
+     * a code this SDK does not know arrives as sent.
+     */
+    public String getCancelReason() {
+        return cancelReason;
     }
 
     /** The JSON object this was read from, with every field, also the ones this class does not model. */

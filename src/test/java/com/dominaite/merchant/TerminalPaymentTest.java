@@ -82,6 +82,30 @@ class TerminalPaymentTest {
     }
 
     @Test
+    void aCancelledPaymentExposesItsCancelReasonOnCreateReplayAndRead() throws Exception {
+        String cancelled = "{\"id\":\"" + ID + "\",\"status\":\"cancelled\",\"tid\":\"T0001234\","
+            + "\"amount\":10100,\"currency\":\"EUR\",\"terminalReference\":\"TP0123456789ABCDEF\","
+            + "\"createdAt\":\"2026-12-01T10:00:00Z\",\"expiresAt\":\"2026-12-01T10:01:30Z\","
+            + "\"cancelReason\":\"TERMINAL_PAYMENT_DEVICE_OFFLINE\"}";
+        try (MockServer server = new MockServer()) {
+            server.respondData(201, cancelled).respondData(200, cancelled).respondData(200, cancelled)
+                .respondData(200, payment("pending"))
+                .respondData(200, cancelled.replace("TERMINAL_PAYMENT_DEVICE_OFFLINE", "SOMETHING_NEW"));
+            DominaiteClient client = server.client();
+
+            assertEquals("TERMINAL_PAYMENT_DEVICE_OFFLINE", client.createTerminalPayment(sale()).getCancelReason());
+            TerminalPayment replay = client.createTerminalPayment(sale());
+            assertEquals("TERMINAL_PAYMENT_DEVICE_OFFLINE", replay.getCancelReason());
+            TerminalPayment read = client.getTerminalPayment(ID);
+            assertEquals("TERMINAL_PAYMENT_DEVICE_OFFLINE", read.getCancelReason());
+            assertTrue(read.isFinal());
+
+            assertNull(client.getTerminalPayment(ID).getCancelReason());
+            assertEquals("SOMETHING_NEW", client.getTerminalPayment(ID).getCancelReason());
+        }
+    }
+
+    @Test
     void createReadsEveryFieldAndLeavesAbsentOnesNull() throws Exception {
         try (MockServer server = new MockServer()) {
             server.respondData(201, "{\"id\":\"" + ID + "\",\"status\":\"pending\",\"tid\":\"T1\",\"amount\":5,"
@@ -99,6 +123,7 @@ class TerminalPaymentTest {
             assertNull(created.getCompletedAt());
             assertNull(created.getResult());
             assertNull(created.getTransaction());
+            assertNull(created.getCancelReason());
             assertEquals("req-ok", created.getRequestId());
             assertEquals(1, created.getRaw().get("futureField").asInt());
         }
