@@ -238,7 +238,8 @@ final class ReadmeSamples {
                 .amount(10100)          // minor units: 101.00 EUR
                 .currency("EUR")
                 .reference("receipt-1042") // optional, your own reference
-                .idempotencyKey(IdempotencyKeys.forOrder("terminal", "receipt-1042", 10100, "EUR"))
+                // The order id carries the attempt: receipt-1042-a1 is attempt 1 of this sale.
+                .idempotencyKey(IdempotencyKeys.forOrder("terminal", "receipt-1042-a1", 10100, "EUR"))
                 .build());
 
             // Reads again and again (25 second long polls) until the status is final.
@@ -254,7 +255,8 @@ final class ReadmeSamples {
                 case TerminalPaymentStatuses.EXPIRED:   // no app took the request within 90 seconds
                 case TerminalPaymentStatuses.CANCELLED: // no app took the request, and none can take it now
                     // Read getTransaction() before you take another payment: a payment record
-                    // that shows a charge wins. A new attempt needs a NEW idempotency key.
+                    // that shows a charge wins. A new attempt needs a NEW idempotency key:
+                    // the next number, receipt-1042-a2.
                     break;
                 case TerminalPaymentStatuses.UNKNOWN:
                     // The terminal may have charged the card. Do NOT charge again by any other way.
