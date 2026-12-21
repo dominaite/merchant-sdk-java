@@ -115,9 +115,11 @@ public final class TerminalPaymentRequest {
          * Required. It travels in the header and in the signature, never in the body. Derive it
          * from YOUR sale (the receipt or basket id) and its attempt number with
          * {@link IdempotencyKeys#forOrder}, never at random per call. A retry of the same attempt
-         * (network error, 5xx) sends the same key. A new attempt uses the next number. The same
-         * key with the same body answers the same payment and never starts a second one. A new
-         * key always starts a new payment.
+         * (network error, 5xx) sends the same key. A new attempt uses the next number. The
+         * exceptions are {@code IDENTITY_UNAVAILABLE} (503) and
+         * {@code TERMINAL_PAYMENT_DEVICE_OFFLINE}: the request was cancelled, so the next call
+         * needs a new key, the next attempt number. The same key with the same body answers the
+         * same payment and never starts a second one. A new key always starts a new payment.
          */
         public Builder idempotencyKey(String idempotencyKey) {
             this.idempotencyKey = idempotencyKey;
